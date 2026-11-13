@@ -44,6 +44,8 @@ export default {
     // The private key to a seat in a running match, if this is a rejoin.
     const token = url.searchParams.get('token') || '';
     if (/^[0-9a-f-]{36}$/.test(token)) target.searchParams.set('token', token);
+    const who = (url.searchParams.get('name') || '').slice(0, 16);
+    if (who) target.searchParams.set('name', who);
     const stub = env.LOBBY.get(env.LOBBY.idFromName(code));
     return stub.fetch(new Request(target, request));
   },
@@ -142,8 +144,14 @@ export class Lobby extends DurableObject {
     // A rejoin presents the token of a seat in the running match, and takes that seat's
     // id over. Any socket still holding the seat (a half-dead connection) is retired
     // first, marked as already left so its late close can't drop the seat again.
-    const token = params.get('token');
-    const seat = this.room && this.room.seatFor(token);
+    let token = params.get('token');
+    let seat = this.room && this.room.seatFor(token);
+    // Lost the key (another tab, cleared storage)? Coming back under the name of a
+    // player who has dropped takes their seat, rather than watching as a stranger.
+    if (!seat && this.room && params.has('name')) {
+      const dropped = this.room.seatByName(cleanName(params.get('name')));
+      if (dropped) { seat = dropped.id; token = dropped.token; }
+    }
     if (seat) {
       id = seat;
       for (const old of this.ctx.getWebSockets(id)) {

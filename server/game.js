@@ -253,6 +253,18 @@ class Room {
     return null;
   }
 
+  // A dropped player's seat, found by name, for someone who has lost their key. Only
+  // seats nobody is connected to can be taken this way.
+  seatByName(name) {
+    const m = this.match;
+    if (!m || m.over) return null;
+    const want = String(name).toLowerCase();
+    for (const p of m.players.values()) {
+      if (p.disconnectedAt && String(p.name).toLowerCase() === want) return { id: p.id, token: p.token };
+    }
+    return null;
+  }
+
   // Seats held too long are given up. Returns true if that ended the match.
   expireDisconnected(m, now) {
     for (const p of [...m.players.values()]) {

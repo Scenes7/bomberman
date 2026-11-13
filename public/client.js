@@ -51,8 +51,9 @@
     return name;
   }
 
-  // The key to my seat in a running match, kept per lobby so that coming back to the
-  // same lobby link after a dropped connection puts me back where I was.
+  // The key to my seat, kept per tab (so a second tab opening the same lobby link can't
+  // take over this one's seat). Reloading keeps it; if it is lost, rejoining under the
+  // same name still finds the seat of a dropped player.
   const SESSION_KEY = 'bomberman-session';
   const KICKED_KEY = 'bomberman-kicked';
   try {
@@ -62,13 +63,13 @@
     }
   } catch {}
   function saveSession(code, token) {
-    try { localStorage.setItem(SESSION_KEY, JSON.stringify({ code, token })); } catch {}
+    try { sessionStorage.setItem(SESSION_KEY, JSON.stringify({ code, token })); } catch {}
   }
   function loadSession() {
-    try { return JSON.parse(localStorage.getItem(SESSION_KEY)) || null; } catch { return null; }
+    try { return JSON.parse(sessionStorage.getItem(SESSION_KEY)) || null; } catch { return null; }
   }
   function clearSession() {
-    try { localStorage.removeItem(SESSION_KEY); } catch {}
+    try { sessionStorage.removeItem(SESSION_KEY); } catch {}
   }
 
   function entered(res) {

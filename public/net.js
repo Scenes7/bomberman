@@ -77,7 +77,9 @@
             return;
           }
           const token = d && d.token && /^[0-9a-f-]{36}$/.test(d.token) ? d.token : '';
-          open(t === 'createLobby' ? 'create=1' : `code=${code}${token ? `&token=${token}` : ''}`);
+          // The name lets the server hand back a dropped player's seat if the key is lost.
+          const name = t === 'joinLobby' ? `&name=${encodeURIComponent(String((d && d.name) || '').slice(0, 16))}` : '';
+          open(t === 'createLobby' ? 'create=1' : `code=${code}${token ? `&token=${token}` : ''}${name}`);
           pending = ack;
         }
         send(t, d, ack);
