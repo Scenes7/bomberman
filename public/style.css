@@ -462,10 +462,12 @@ button.primary { background: var(--accent); color: #1a1a1a; }
 .back-link:hover, .back-link:focus-visible { background: #2e333d; }
 body:has(#screen-game.active) .back-link { display: none; }
 
-/* The still arena behind the lobby: dimmed so the card and title stay easy to read. */
+/* The still arena behind the home screen and lobby: dimmed so the card and title stay
+   easy to read. */
 #lobby-bg { display: none; }
+body:has(#screen-home.active) #lobby-bg,
 body:has(#screen-lobby.active) #lobby-bg {
   display: block; position: fixed; inset: 0; width: 100%; height: 100%;
   object-fit: cover; image-rendering: pixelated; filter: brightness(0.45); z-index: 0; pointer-events: none;
 }
-#screen-lobby { position: relative; z-index: 1; }
+#screen-home, #screen-lobby { position: relative; z-index: 1; }
