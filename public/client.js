@@ -106,6 +106,12 @@
   $('code').addEventListener('keydown', e => { if (e.key === 'Enter') $('join').click(); });
   nameInput.addEventListener('keydown', e => { if (e.key === 'Enter') $(invited ? 'join' : 'create').click(); });
 
+  // Leaving the page (closing it, or going back to the plaza) must count as leaving: a page kept
+  // in the back/forward cache would otherwise keep its socket, and its seat, open. Coming back to
+  // such a page reloads it, which rejoins.
+  addEventListener('pagehide', () => socket.close());
+  addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
+
   // Back at a lobby link I was playing in: try to take my seat again. If there is no
   // match to rejoin (it ended, or the seat timed out) say nothing and show the normal page.
   const saved = inviteCode && loadSession();
@@ -115,6 +121,35 @@
       else clearSession();
     });
   }
+
+  // ---------- lobby backdrop ----------
+  // A made-up moment of a match, drawn once with the real renderer so it always matches
+  // the game. The layout is fixed (no randomness) so it looks the same on every visit.
+  (function paintBackdrop() {
+    const n = 23, grid = new Array(n * n);
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        const r = (x * 37 + y * 91 + x * y * 13) % 100;
+        grid[y * n + x] = x % 4 === 2 && y % 4 === 2 ? Shared.TILE.HARD : r < 42 ? Shared.TILE.SOFT : Shared.TILE.EMPTY;
+      }
+    }
+    const clear = (x, y) => { grid[y * n + x] = Shared.TILE.EMPTY; };
+    const flames = [];
+    for (let k = -2; k <= 2; k++) {                  // two blasts
+      for (const [x, y] of [[4 + k, 17], [4, 17 + k], [18 + k, 5], [18, 5 + k]]) { clear(x, y); flames.push(y * n + x); }
+    }
+    const players = [[3, 4, 0], [19, 18, 1], [17, 9, 2], [5, 12, 3]].map(([x, y, i]) => {
+      clear(x, y);
+      const color = Shared.PALETTES[i % 2 ? 'blue' : 'red'][i];
+      return [i, { id: i, name: '', alive: true, color, x: x + 0.5, y: y + 0.5, rx: x + 0.5, ry: y + 0.5 }];
+    });
+    const bombs = [[2, 6], [20, 15], [11, 3], [8, 20]].map(([x, y]) => { clear(x, y); return { x, y, explodeAt: 1000 }; });
+    const powerups = [[3, 9, 'bombs'], [19, 11, 'range'], [14, 19, 'speed']].map(([x, y, t]) => { clear(x, y); return { x, y, t }; });
+
+    const bg = $('lobby-bg');
+    Render.setup(bg, n);
+    Render.draw(bg.getContext('2d'), { n, grid, powerups, bombs, flames, players: new Map(players), teams: null }, null, 0);
+  })();
 
   // ---------- lobby ----------
   socket.on('lobby', data => { lobby = data; paintLobby(data); });

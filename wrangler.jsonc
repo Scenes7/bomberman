@@ -14,8 +14,13 @@
     "bindings": [{ "name": "LOBBY", "class_name": "Lobby" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Lobby"] }],
+  // Accounts service (the `account` Worker): who's signed in, and where free-for-all results go
+  // for the leaderboard. A service binding, not a public URL, so results can't be faked.
+  "services": [{ "binding": "ACCOUNT", "service": "account", "entrypoint": "Games" }],
   "routes": [{ "pattern": "bomberman.dreamteamhub.ca", "custom_domain": true }],
-  "workers_dev": true,
+  // Only at bomberman.dreamteamhub.ca: a second copy at *.workers.dev made Google treat the
+  // page as a duplicate and leave it out of search.
+  "workers_dev": false,
   "preview_urls": false,
   "observability": { "enabled": true }
 }

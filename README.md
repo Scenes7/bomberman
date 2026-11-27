@@ -80,8 +80,8 @@ Durable Object allowance. Clients send at most 20 moves/s, so that's roughly 7 h
 ## Deployment
 
 Live at <https://bomberman.dreamteamhub.ca/> -- a Worker custom domain on the Cloudflare zone
-`dreamteamhub.ca`; Cloudflare manages the DNS record and certificate. Also reachable at
-`bomberman.<account>.workers.dev`.
+`dreamteamhub.ca`; Cloudflare manages the DNS record and certificate. The `workers.dev` address
+is turned off (`workers_dev: false`) so search engines only ever see the one copy.
 
 ```
 npx wrangler login     # once per machine

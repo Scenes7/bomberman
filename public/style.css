@@ -427,7 +427,7 @@ button.primary { background: var(--accent); color: #1a1a1a; }
 @media (max-width: 819px) {
   #screen-lobby {
     height: 100vh; height: 100dvh; min-height: 0; overflow: hidden;
-    padding: 14px 12px; gap: 10px;
+    padding: 58px 12px 14px; gap: 10px; /* top: room for the back link */
   }
   #screen-lobby h1 { font-size: clamp(16px, 5.5vw, 22px); }
   #screen-lobby .lobby-card {
@@ -450,3 +450,22 @@ button.primary { background: var(--accent); color: #1a1a1a; }
   #lobby-status { font-size: 0.75rem; }
   #player-list .kick { padding: 1px 6px; font-size: 0.7rem; }
 }
+
+/* Back to the plaza or the hub (public/back-link.js): on the menu and lobby, never over a match. */
+.back-link {
+  position: fixed; top: 12px; left: 12px; z-index: 5;
+  padding: 8px 14px; border-radius: 999px;
+  background: var(--card); color: var(--text);
+  font-weight: 600; font-size: 0.9rem; text-decoration: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+.back-link:hover, .back-link:focus-visible { background: #2e333d; }
+body:has(#screen-game.active) .back-link { display: none; }
+
+/* The still arena behind the lobby: dimmed so the card and title stay easy to read. */
+#lobby-bg { display: none; }
+body:has(#screen-lobby.active) #lobby-bg {
+  display: block; position: fixed; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; image-rendering: pixelated; filter: brightness(0.45); z-index: 0; pointer-events: none;
+}
+#screen-lobby { position: relative; z-index: 1; }

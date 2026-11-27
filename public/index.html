@@ -4,6 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Bomberman</title>
+  <meta name="description" content="Online Bomberman for 2 to 8 players in your browser: free-for-all or teams. Make a lobby, send the link, and blow each other up.">
+  <link rel="canonical" href="https://bomberman.dreamteamhub.ca/">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
@@ -11,6 +13,7 @@
 </head>
 <body>
   <!-- Home: pick a name, create or join a lobby -->
+  <a class="back-link" data-back-link href="https://dreamteamhub.ca/">&larr; Dream Team Hub</a>
   <section id="screen-home" class="screen active">
     <h1>BOMBERMAN</h1>
     <div class="card">
@@ -30,6 +33,8 @@
   </section>
 
   <!-- Lobby: share the link, wait for a friend, host starts -->
+  <!-- A still arena behind the lobby, painted by the game's own renderer. -->
+  <canvas id="lobby-bg" aria-hidden="true"></canvas>
   <section id="screen-lobby" class="screen">
     <h1>LOBBY <span id="lobby-code"></span></h1>
     <div class="card lobby-card">
@@ -83,6 +88,7 @@
     <button id="bomb-btn" type="button" aria-label="Place bomb">BOMB</button>
   </section>
 
+  <script src="back-link.js"></script>
   <script src="net.js"></script>
   <script src="shared.js"></script>
   <script src="render.js"></script>

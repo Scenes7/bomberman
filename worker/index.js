@@ -15,6 +15,19 @@ function newCode() {
   return Array.from(bytes, b => CODE_CHARS[b % CODE_CHARS.length]).join('');
 }
 
+// Signed-in player behind this request ({ id, name }), or null for a guest. The account service
+// reads the dth_session cookie the browser sends to every *.dreamteamhub.ca site. Never holds up
+// joining for long: if accounts are slow or unreachable, the player just plays unranked.
+async function lookupAccount(env, request) {
+  const cookie = request.headers.get('Cookie');
+  if (!env.ACCOUNT || !cookie || !cookie.includes('dth_session=')) return null;
+  const timeout = new Promise(resolve => setTimeout(() => resolve(null), 3000));
+  return Promise.race([env.ACCOUNT.whoIs(cookie), timeout]).catch(err => {
+    console.error('account lookup failed', err);
+    return null;
+  });
+}
+
 function cleanName(name) {
   const s = String(name || '').trim().slice(0, 16);
   return s || 'Guest';
@@ -46,6 +59,9 @@ export default {
     if (/^[0-9a-f-]{36}$/.test(token)) target.searchParams.set('token', token);
     const who = (url.searchParams.get('name') || '').slice(0, 16);
     if (who) target.searchParams.set('name', who);
+    // Set here, never taken from the client: the lobby is only reachable through this Worker.
+    const account = await lookupAccount(env, request);
+    if (account && Number.isInteger(account.id)) target.searchParams.set('account', String(account.id));
     const stub = env.LOBBY.get(env.LOBBY.idFromName(code));
     return stub.fetch(new Request(target, request));
   },
@@ -55,7 +71,7 @@ export default {
 // matches the object can be evicted from memory and rebuilt from socket attachments and
 // storage when the next message arrives. During a match the tick interval keeps it awake.
 //
-// Each socket's attachment is { id, seq, name, team, joined }; storage holds
+// Each socket's attachment is { id, seq, name, team, joined, accountId }; storage holds
 // { code, hostId, mode }.
 export class Lobby extends DurableObject {
   constructor(ctx, env) {
@@ -101,7 +117,9 @@ export class Lobby extends DurableObject {
   restore(meta) {
     this.code = meta.code;
     const room = this.newRoom(meta.code);
-    for (const { a } of this.joinedSockets()) room.players.set(a.id, { id: a.id, name: a.name, team: a.team, token: a.token });
+    for (const { a } of this.joinedSockets()) {
+      room.players.set(a.id, { id: a.id, name: a.name, team: a.team, token: a.token, accountId: a.accountId ?? null });
+    }
     if (!room.players.size) return;
     room.hostId = room.players.has(meta.hostId) ? meta.hostId : room.players.keys().next().value;
     if (MODES[meta.mode]) room.mode = MODES[meta.mode];
@@ -113,6 +131,12 @@ export class Lobby extends DurableObject {
     const room = new Room(code, this.io);
     // Lets an emptied lobby be dropped the moment its match ends, not just on a socket event.
     room.onMatchEnd = () => this.persist().catch(() => {});
+    room.onResult = (winnerId, loserIds) => {
+      if (!this.env.ACCOUNT) return;
+      this.ctx.waitUntil(this.env.ACCOUNT.recordFreeForAll('bomberman', winnerId, loserIds).catch(err => {
+        console.error('recording result failed', err);
+      }));
+    };
     return room;
   }
 
@@ -140,6 +164,7 @@ export class Lobby extends DurableObject {
     this.code = this.code || params.get('code');
     const pair = new WebSocketPair();
     let id = crypto.randomUUID().replace(/-/g, '').slice(0, 12);
+    const accountId = /^\d+$/.test(params.get('account') || '') ? Number(params.get('account')) : null;
 
     // A rejoin presents the token of a seat in the running match, and takes that seat's
     // id over. Any socket still holding the seat (a half-dead connection) is retired
@@ -162,7 +187,7 @@ export class Lobby extends DurableObject {
     }
     // The player id doubles as the socket's tag, so io.to(id) is a direct lookup.
     this.ctx.acceptWebSocket(pair[1], [id]);
-    pair[1].serializeAttachment({ id, joined: false, token: seat ? token : undefined });
+    pair[1].serializeAttachment({ id, joined: false, token: seat ? token : undefined, accountId });
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
@@ -259,7 +284,7 @@ export class Lobby extends DurableObject {
     const token = crypto.randomUUID();
     ws.serializeAttachment({ ...a, joined: true, name: clean, seq: Date.now() + Math.random(), token });
     ack({ ok: true, code: this.code, id: a.id, token });
-    this.room.addPlayer(a.id, clean, token);
+    this.room.addPlayer(a.id, clean, token, a.accountId ?? null);
   }
 
   // A watcher: same socket handling as a player, but kept out of the roster, and handed
@@ -269,7 +294,7 @@ export class Lobby extends DurableObject {
     const token = crypto.randomUUID();
     ws.serializeAttachment({ ...a, joined: true, name: clean, seq: Date.now() + Math.random(), token });
     ack({ ok: true, code: this.code, id: a.id, token, spectator: true });
-    this.room.addSpectator(a.id, clean, token);
+    this.room.addSpectator(a.id, clean, token, a.accountId ?? null);
     this.send(a.id, 'start', this.room.startPayload());
   }
 

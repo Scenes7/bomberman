@@ -96,14 +96,15 @@ class Room {
 
   // `token` is the player's private key to their seat: it is never broadcast, and
   // presenting it is the only way back into a match after a dropped connection.
-  addPlayer(id, name, token) {
-    this.players.set(id, { id, name, team: this.smallestTeam(), token });
+  // `accountId` is the signed-in account behind the seat (null for a guest), for the leaderboard.
+  addPlayer(id, name, token, accountId = null) {
+    this.players.set(id, { id, name, team: this.smallestTeam(), token, accountId });
     if (!this.hostId) this.hostId = id;
     this.broadcastLobby();
   }
 
-  addSpectator(id, name, token) {
-    this.spectators.set(id, { id, name, token });
+  addSpectator(id, name, token, accountId = null) {
+    this.spectators.set(id, { id, name, token, accountId });
   }
 
   setMode(id) {
@@ -175,7 +176,7 @@ class Room {
       seats.set(group, seat + 1);
       players.set(p.id, {
         id: p.id, name: p.name, team,
-        token: p.token,
+        token: p.token, accountId: p.accountId ?? null,
         appearance: appearanceFor(mode, team, seat),
         x: spawns[i].x + 0.5, y: spawns[i].y + 0.5,
         alive: true, activeBombs: 0, lastMoveAt: 0,
@@ -435,6 +436,7 @@ class Room {
       winnerName: winner ? winner.name : null,
       survivors: alive.map(p => p.name),
     });
+    this.reportResult(m, winner);
     this.state = 'lobby';
     // Anyone still disconnected when it ends is gone for good.
     for (const id of [...this.players.keys()]) {
@@ -443,7 +445,7 @@ class Room {
     // Spectators join the lobby like everyone else (they were admitted only if they'd fit).
     for (const s of this.spectators.values()) {
       if (this.players.size < this.mode.maxPlayers) {
-        this.players.set(s.id, { id: s.id, name: s.name, team: this.smallestTeam(), token: s.token });
+        this.players.set(s.id, { id: s.id, name: s.name, team: this.smallestTeam(), token: s.token, accountId: s.accountId });
       }
     }
     this.spectators.clear();
@@ -453,6 +455,20 @@ class Room {
     // A match can end with nobody left to notice (every seat timed out), so the host
     // of this room gets told rather than waiting for a connection event.
     if (this.onMatchEnd) this.onMatchEnd();
+  }
+
+  // Free-for-all leaderboard: the winner gets a win, and everyone else who started the match a
+  // loss, including anyone who left or dropped out before the end. Team matches and draws
+  // (nobody left standing) aren't recorded. The account service ignores guests and only counts
+  // matches with at least two signed-in players.
+  reportResult(m, winner) {
+    if (!this.onResult || m.mode.teams || !winner) return;
+    const winnerId = winner.accountId ?? null;
+    const loserIds = [...m.players.values()]
+      .filter(p => p !== winner && p.accountId != null)
+      .map(p => p.accountId);
+    if ((winnerId === null ? 0 : 1) + loserIds.length < 2) return;
+    try { this.onResult(winnerId, loserIds); } catch (err) { console.error(err); }
   }
 
   destroy() {

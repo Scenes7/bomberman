@@ -67,6 +67,15 @@
     }
 
     return {
+      // Quietly drop the connection (no 'disconnect'): the server holds the seat as for any drop.
+      close() {
+        if (!ws) return;
+        const sock = ws;
+        ws = null;
+        joined = false;
+        pending = null;
+        try { sock.close(); } catch {}
+      },
       on(t, fn) { (handlers[t] = handlers[t] || []).push(fn); },
       emit(t, d, ack) {
         if (t === 'createLobby' || t === 'joinLobby') {
