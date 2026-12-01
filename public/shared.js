@@ -32,36 +32,78 @@
 
   const TILE = { EMPTY: 0, HARD: 1, SOFT: 2 };
 
-  // Powerup kinds. The values double as the keys of a player's `levels` object,
-  // so a pickup needs no type -> field mapping.
-  //
+  // ------------------------------------------------------------------ powerups
+
+  // Powerup kinds. A stat powerup's value doubles as the key of its level in a stats
+  // block's `levels`, so a pickup needs no type -> field mapping.
+  const POWERUP = { BOMBS: 'bombs', RANGE: 'range', SPEED: 'speed', LIFE: 'life' };
+
+  // The three stats, in HUD order. A stats block keeps a level per stat and the
+  // derived values the game reads (maxBombs, blastRange, speed); `deriveStats`
+  // is the only place the two are linked.
+  const STAT_POWERUPS = [POWERUP.BOMBS, POWERUP.RANGE, POWERUP.SPEED];
+
   // Speed stacks on the base rather than compounding: at the level-7 cap that is
   // 2.4x base (9.6 tiles/s). Compounding 1.2^7 would be 3.58x -- fast enough to
   // cross the whole map in under a second and a half.
-  const POWERUP = { BOMBS: 'bombs', RANGE: 'range', SPEED: 'speed' };
-  const POWERUP_TYPES = [POWERUP.BOMBS, POWERUP.RANGE, POWERUP.SPEED];
+  function deriveStats(stats, cfg) {
+    const lv = stats.levels;
+    stats.maxBombs = cfg.MAX_BOMBS + lv[POWERUP.BOMBS];
+    stats.blastRange = cfg.BLAST_RANGE + lv[POWERUP.RANGE];
+    stats.speed = cfg.PLAYER_SPEED * (1 + cfg.SPEED_STEP * lv[POWERUP.SPEED]);
+    return stats;
+  }
 
   // Starting stats for a player, before any powerup.
   function baseStats(cfg) {
-    return {
-      maxBombs: cfg.MAX_BOMBS,
-      blastRange: cfg.BLAST_RANGE,
-      speed: cfg.PLAYER_SPEED,
-      levels: { [POWERUP.BOMBS]: 0, [POWERUP.RANGE]: 0, [POWERUP.SPEED]: 0 },
-    };
+    return deriveStats({ levels: { [POWERUP.BOMBS]: 0, [POWERUP.RANGE]: 0, [POWERUP.SPEED]: 0 } }, cfg);
   }
 
-  // Apply a pickup to a stats block. A stat already at the cap still swallows the
-  // powerup but gains nothing, so the caller removes it from the ground either way.
-  // `stats` may be shared by several players (see statsKeyFor), which is how a team
-  // levels up together.
-  function applyPowerup(stats, type, cfg) {
-    if (stats.levels[type] >= cfg.MAX_POWERUP_LEVEL) return false;
-    stats.levels[type]++;
-    if (type === POWERUP.BOMBS) stats.maxBombs++;
-    else if (type === POWERUP.RANGE) stats.blastRange++;
-    else stats.speed = cfg.PLAYER_SPEED * (1 + cfg.SPEED_STEP * stats.levels[type]);
+  // The number the HUD shows for a stat: bombs and range read as the value itself, speed
+  // as its level. Kept next to deriveStats so the two can't disagree.
+  function statDisplay(stats, type) {
+    if (type === POWERUP.BOMBS) return stats.maxBombs;
+    if (type === POWERUP.RANGE) return stats.blastRange;
+    return stats.levels[type];
+  }
+
+  // Stats where every HUD chip reads `n`: n bombs, n range, speed level n. Ignores the
+  // MAX_POWERUP_LEVEL cap, which only limits what pickups can add.
+  function statsAtLevel(cfg, n) {
+    return deriveStats({ levels: {
+      [POWERUP.BOMBS]: Math.max(0, n - cfg.MAX_BOMBS),
+      [POWERUP.RANGE]: Math.max(0, n - cfg.BLAST_RANGE),
+      [POWERUP.SPEED]: n,
+    } }, cfg);
+  }
+
+  // One level up for a stat, up to the cap. A capped stat still swallows the pickup.
+  const raiseStat = type => (p, cfg) => {
+    if (p.stats.levels[type] >= cfg.MAX_POWERUP_LEVEL) return false;
+    p.stats.levels[type]++;
+    deriveStats(p.stats, cfg);
     return true;
+  };
+
+  // Every pickup, in one table: what it does to whoever walks over it, and how the
+  // countdown screen names it (`label`, styled with the `pu-<type>` CSS class). The
+  // renderer and HUD keep their own per-type looks. A new pickup is a new entry here
+  // plus a look in render.js; modes choose which ones bricks can drop (`drops`).
+  //
+  // `apply(p, cfg)` gets the match player. `p.stats` may be shared by several players
+  // (see statsKeyFor), which is how a team levels up together; `p.lives` is the
+  // player's own. It returns whether anything changed.
+  const POWERUPS = {
+    [POWERUP.BOMBS]: { label: 'more bombs', apply: raiseStat(POWERUP.BOMBS) },
+    [POWERUP.RANGE]: { label: 'bigger blast', apply: raiseStat(POWERUP.RANGE) },
+    [POWERUP.SPEED]: { label: 'more speed', apply: raiseStat(POWERUP.SPEED) },
+    [POWERUP.LIFE]: { label: 'extra lives', apply: p => { p.lives++; return true; } },
+  };
+
+  // Apply a pickup. The caller removes it from the ground either way.
+  function applyPowerup(p, type, cfg) {
+    const pu = POWERUPS[type];
+    return pu ? pu.apply(p, cfg) : false;
   }
 
   // ------------------------------------------------------------------ teams
@@ -149,19 +191,34 @@
 
   const normalizeTeam = t => (TEAMS.includes(t) ? t : TEAM.RED);
 
-  const MODE = { FFA: 'ffa', TEAM: 'team' };
+  const MODE = { FFA: 'ffa', TEAM: 'team', RAPID: 'rapid' };
+
+  // What a mode gets unless it says otherwise: the classic powerup rules, one life.
+  const MODE_DEFAULTS = {
+    teams: null,                 // null = each player is their own side
+    spawns: soloSpawns,
+    clearZones: soloClearZones,
+    drops: STAT_POWERUPS,        // what a destroyed brick can leave behind
+    startStats: baseStats,       // (cfg) -> a fresh stats block
+    startLives: 1,               // hits a player can take; one bomb costs at most one
+    showLives: false,            // lives in the HUD (pointless when everyone has one)
+    tip: '',                     // extra line on the countdown screen
+    ranked: false,               // results go to the free-for-all leaderboard
+  };
+
+  const defineMode = m => ({ ...MODE_DEFAULTS, ...m });
+
+  const RAPID_FIRE_LEVEL = 10;   // every stat, from the first second
 
   const MODES = {
-    [MODE.FFA]: {
+    [MODE.FFA]: defineMode({
       id: MODE.FFA,
       label: 'Free-for-all',
       blurb: 'Everyone for themselves \~ last one standing wins.',
       maxPlayers: 4,
-      teams: null,                 // null = each player is their own side
-      spawns: soloSpawns,
-      clearZones: soloClearZones,
-    },
-    [MODE.TEAM]: {
+      ranked: true,
+    }),
+    [MODE.TEAM]: defineMode({
       id: MODE.TEAM,
       label: 'Teams',
       blurb: 'Red vs Blue \~ powerups are shared and friendly fire is on.',
@@ -169,7 +226,18 @@
       teams: TEAMS,
       spawns: teamSpawns,
       clearZones: teamClearZones,
-    },
+      tip: 'Powerups are shared with your team \~ and friendly fire is on.',
+    }),
+    [MODE.RAPID]: defineMode({
+      id: MODE.RAPID,
+      label: 'Rapid Fire',
+      blurb: `Everyone starts maxed at level ${RAPID_FIRE_LEVEL} \~ bricks drop extra lives instead of powerups.`,
+      maxPlayers: 4,
+      drops: [POWERUP.LIFE],
+      startStats: cfg => statsAtLevel(cfg, RAPID_FIRE_LEVEL),
+      showLives: true,
+      tip: 'Each bomb that catches you costs one life \~ last one standing wins.',
+    }),
   };
 
   const modeById = id => MODES[id] || MODES[MODE.FFA];
@@ -291,7 +359,8 @@
     return { lines, byTile };
   }
 
-  return { CONFIG, TILE, collapsePlan, POWERUP, POWERUP_TYPES, baseStats, applyPowerup,
+  return { CONFIG, TILE, collapsePlan, POWERUP, POWERUPS, STAT_POWERUPS, baseStats, statsAtLevel,
+           statDisplay, applyPowerup,
            TEAM, TEAMS, normalizeTeam, PALETTES, appearanceFor,
            MODE, MODES, modeById, factionOf, statsKeyFor, startBlocker, spreadAcross,
            isSolid, overlappedTiles, collides, stepPlayer };

@@ -1,5 +1,5 @@
 (() => {
-  const { stepPlayer, overlappedTiles, POWERUP } = Shared;
+  const { stepPlayer, overlappedTiles, POWERUPS, STAT_POWERUPS, statDisplay, modeById } = Shared;
   const socket = Net.connect();
   const $ = id => document.getElementById(id);
 
@@ -306,6 +306,7 @@
     game = {
       cfg: data.config,
       mode: data.mode,
+      rules: modeById(data.mode),   // the mode's table entry: drops, lives, start stats
       teams: data.teams || null,
       n,
       grid: [...data.grid].map(Number),
@@ -351,12 +352,15 @@
       const p = game.players.get(sp.id);
       if (!p) continue;
       p.alive = sp.alive;
+      // A life lost without dying: the renderer blinks the player for a moment.
+      if (sp.lives < p.lives && sp.alive) p.hitAt = now;
+      p.lives = sp.lives;
       p.fallStart = sp.fallAge == null ? null : now - sp.fallAge;
       // Stats change when a powerup is picked up; my own speed feeds prediction below.
       p.maxBombs = sp.maxBombs; p.blastRange = sp.blastRange; p.speed = sp.speed; p.levels = sp.levels;
       if (sp.id !== myId) { p.x = sp.x; p.y = sp.y; }
     }
-    const sig = s.players.map(p => `${p.id}${p.alive}${p.maxBombs}${p.blastRange}${p.speed}`).join('|');
+    const sig = s.players.map(p => `${p.id}${p.alive}${p.lives}${p.maxBombs}${p.blastRange}${p.speed}`).join('|');
     if (sig !== game.hudSig) { game.hudSig = sig; renderHud(); }
 
     // Any bomb that appears under me is one I'm allowed to walk off of.
@@ -419,18 +423,26 @@
     stats.className = 'stats';
     const max = game.cfg.MAX_POWERUP_LEVEL;
     const lv = source.levels || {};
-    for (const [type, value] of [
-      [POWERUP.BOMBS, source.maxBombs],
-      [POWERUP.RANGE, source.blastRange],
-      [POWERUP.SPEED, lv[POWERUP.SPEED] || 0],
-    ]) {
+    for (const type of STAT_POWERUPS) {
       const chip = document.createElement('span');
       chip.className = `stat ${type}` + ((lv[type] || 0) >= max ? ' maxed' : '');
       chip.title = `${type} ~ level ${lv[type] || 0} of ${max}`;
-      chip.textContent = value;
+      chip.textContent = statDisplay(source, type);
       stats.appendChild(chip);
     }
     return stats;
+  }
+
+  // A player's remaining lives, in modes that have more than one to lose.
+  function livesChip(p) {
+    const chip = document.createElement('span');
+    chip.className = 'lives';
+    chip.title = `${p.lives} ${p.lives === 1 ? 'life' : 'lives'} left`;
+    const icon = document.createElement('img');
+    icon.src = 'chicken.png';
+    icon.alt = '';
+    chip.append(icon, `\u00d7${Math.max(0, p.lives || 0)}`);
+    return chip;
   }
 
   function renderHud() {
@@ -453,6 +465,10 @@
         tag.textContent = g.label.toUpperCase();
         el.appendChild(tag);
       }
+      const stats = statChips(g.players[0]);
+      // Lives are per player: a solo side shows them first in its chip row; on a team,
+      // where the row is shared, they go beside each name.
+      const livesIn = who => (g.players.length === 1 && !g.label ? stats.prepend.bind(stats) : who.append.bind(who));
       for (const p of g.players) {
         const who = document.createElement('span');
         who.className = 'hud-player' + (p.alive ? '' : ' dead');
@@ -460,9 +476,10 @@
         sw.className = 'swatch';
         sw.style.background = (p.appearance && p.appearance.color) || '#888';
         who.append(sw, p.name + (p.id === myId ? ' (you)' : ''));
+        if (game.rules.showLives && p.alive) livesIn(who)(livesChip(p));
         el.appendChild(who);
       }
-      el.appendChild(statChips(g.players[0]));
+      el.appendChild(stats);
       (gi < half ? left : right).appendChild(el);
     });
   }
@@ -474,8 +491,27 @@
     el.hidden = false;
   }
 
+  // The rules blurb under the countdown, built from the mode so a new mode or pickup
+  // describes itself: what you start with, what bricks drop, and the mode's own tip.
+  function rulesHint() {
+    const c = game.cfg, rules = game.rules;
+    const start = rules.startStats(c);
+    const drops = rules.drops.map(t => `<b class="pu-${t}">${POWERUPS[t].label}</b>`);
+    const lines = [
+      'Blow up the bricks and catch your opponent in a blast.',
+      `Bombs explode after ${(c.FUSE_TIME / 1000).toFixed(1)}s \u00b7 range ${start.blastRange} \u00b7 max ${start.maxBombs} at a time`,
+    ];
+    if (drops.length) {
+      lines.push(drops.length === 1
+        ? `Bricks can drop ${drops[0]}`
+        : `Bricks can drop powerups ~ ${drops.slice(0, -1).join(', ')}, ${drops[drops.length - 1]}`);
+    }
+    if (rules.tip) lines.push(escapeHtml(rules.tip));
+    return lines.join('<br>');
+  }
+
   function showCountdown() {
-    const c = game.cfg;
+    const hint = rulesHint();
     const tick = () => {
       if (!game) return;
       const left = Math.ceil((game.startAt - performance.now()) / 1000);
@@ -490,11 +526,7 @@
           <span><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></span><span>Move</span>
           <span><kbd>SPACE</kbd></span><span>Drop a bomb</span>
         </div>
-        <p class="hint">Blow up the bricks and catch your opponent in a blast.<br>
-          Bombs explode after ${(c.FUSE_TIME / 1000).toFixed(1)}s · range ${c.BLAST_RANGE} · max ${c.MAX_BOMBS} at a time<br>
-          Bricks can drop powerups ~ <b class="pu-bombs">more bombs</b>,
-          <b class="pu-range">bigger blast</b>, <b class="pu-speed">more speed</b>
-          ${game.teams ? '<br>Powerups are shared with your team ~ and friendly fire is on.' : ''}</p>`);
+        <p class="hint">${hint}</p>`);
       setTimeout(tick, 100);
     };
     tick();

@@ -1,5 +1,5 @@
 const {
-  CONFIG, TILE, POWERUP_TYPES, baseStats, applyPowerup, collides,
+  CONFIG, TILE, applyPowerup, collides,
   TEAMS, normalizeTeam, appearanceFor, MODE, MODES, modeById,
   factionOf, statsKeyFor, startBlocker, collapsePlan,
 } = require('../public/shared.js');
@@ -160,10 +160,10 @@ class Room {
 
     // One stats block per side: teammates get the same object by reference, which is
     // what makes powerup tiers shared. `activeBombs` stays per player -- everyone
-    // gets their own budget of the shared limit.
+    // gets their own budget of the shared limit. Lives are per player too.
     const statsBySide = new Map();
     const statsFor = key => {
-      if (!statsBySide.has(key)) statsBySide.set(key, baseStats(cfg));
+      if (!statsBySide.has(key)) statsBySide.set(key, mode.startStats(cfg));
       return statsBySide.get(key);
     };
     const seats = new Map();   // group -> next colour seat
@@ -179,7 +179,7 @@ class Room {
         token: p.token, accountId: p.accountId ?? null,
         appearance: appearanceFor(mode, team, seat),
         x: spawns[i].x + 0.5, y: spawns[i].y + 0.5,
-        alive: true, activeBombs: 0, lastMoveAt: 0,
+        alive: true, lives: mode.startLives, activeBombs: 0, lastMoveAt: 0,
         stats: statsFor(statsKeyFor(mode, p)),
       });
     });
@@ -191,7 +191,7 @@ class Room {
       gridDirty: false,
       players,
       bombs: new Map(),  // tile index -> { x, y, owner, explodeAt, range }
-      flames: [],        // { tiles: [index], until }
+      flames: [],        // one per explosion: { tiles: Set<index>, until, hit: Set<player id> }
       powerups: new Map(),    // tile index -> POWERUP type; lies there until walked over
       powerupsDirty: false,
       startAt: Date.now() + cfg.COUNTDOWN,
@@ -326,9 +326,7 @@ class Room {
     while ((due = [...m.bombs.entries()].find(([i, b]) => b.explodeAt <= now || burning.has(i)))) {
       for (const t of this.explode(due[0], due[1], now)) burning.add(t);
     }
-    for (const p of m.players.values()) {
-      if (p.alive && burning.has(Math.floor(p.y) * m.n + Math.floor(p.x))) p.alive = false;
-    }
+    this.burn(m);
 
     this.collapse(m, now);
 
@@ -341,7 +339,7 @@ class Room {
       if (type === undefined) continue;
       m.powerups.delete(i);
       m.powerupsDirty = true;
-      applyPowerup(p.stats, type, m.cfg);   // a capped stat swallows it with no effect
+      applyPowerup(p, type, m.cfg);   // a capped stat swallows it with no effect
       // In a team mode p.stats is shared, so this levels the whole team at once.
     }
 
@@ -358,6 +356,22 @@ class Room {
     this.io.to(this.code).emit('state', state);
 
     this.checkGameOver();
+  }
+
+  // Each explosion costs a player it touches one life, once: its flames burn for a while,
+  // and standing in them (or running through) doesn't charge again. A second bomb's blast
+  // is a new explosion and does. The flame remembers who it has hit, so that record
+  // expires with it.
+  burn(m) {
+    for (const p of m.players.values()) {
+      if (!p.alive) continue;
+      const i = Math.floor(p.y) * m.n + Math.floor(p.x);
+      for (const f of m.flames) {
+        if (!f.tiles.has(i) || f.hit.has(p.id)) continue;
+        f.hit.add(p.id);
+        if (--p.lives <= 0) { p.alive = false; break; }
+      }
+    }
   }
 
   // Tiles that have gone black are gone for good: whatever stood on them goes too, and
@@ -405,15 +419,16 @@ class Room {
         if (m.grid[i] === TILE.SOFT) {
           m.grid[i] = TILE.EMPTY;
           m.gridDirty = true;
-          if (Math.random() < m.cfg.POWERUP_DROP_CHANCE) {
-            m.powerups.set(i, POWERUP_TYPES[Math.floor(Math.random() * POWERUP_TYPES.length)]);
+          const drops = m.mode.drops;
+          if (drops.length && Math.random() < m.cfg.POWERUP_DROP_CHANCE) {
+            m.powerups.set(i, drops[Math.floor(Math.random() * drops.length)]);
             m.powerupsDirty = true;
           }
           break;
         }
       }
     }
-    m.flames.push({ tiles, until: now + m.cfg.EXPLOSION_DURATION });
+    m.flames.push({ tiles: new Set(tiles), until: now + m.cfg.EXPLOSION_DURATION, hit: new Set() });
     return tiles;
   }
 
@@ -458,11 +473,11 @@ class Room {
   }
 
   // Free-for-all leaderboard: the winner gets a win, and everyone else who started the match a
-  // loss, including anyone who left or dropped out before the end. Team matches and draws
-  // (nobody left standing) aren't recorded. The account service ignores guests and only counts
-  // matches with at least two signed-in players.
+  // loss, including anyone who left or dropped out before the end. Only `ranked` modes count
+  // (plain free-for-all), and draws (nobody left standing) aren't recorded. The account
+  // service ignores guests and only counts matches with at least two signed-in players.
   reportResult(m, winner) {
-    if (!this.onResult || m.mode.teams || !winner) return;
+    if (!this.onResult || !m.mode.ranked || !winner) return;
     const winnerId = winner.accountId ?? null;
     const loserIds = [...m.players.values()]
       .filter(p => p !== winner && p.accountId != null)
@@ -481,7 +496,7 @@ function publicPlayer(p) {
   // reading them straight off the player.
   return {
     id: p.id, name: p.name, team: p.team, appearance: p.appearance,
-    x: p.x, y: p.y, alive: p.alive,
+    x: p.x, y: p.y, alive: p.alive, lives: p.lives,
     fallAge: p.fallStart == null ? null : Date.now() - p.fallStart,
     maxBombs: p.stats.maxBombs, blastRange: p.stats.blastRange,
     speed: p.stats.speed, levels: p.stats.levels,

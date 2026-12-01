@@ -54,13 +54,24 @@ const Render = (() => {
     ctx.beginPath(); ctx.arc(cx + r * 0.85, cy - r * 1.1, 3, 0, Math.PI * 2); ctx.fill();
   }
 
-  // Powerups: a coloured plate with a glyph, bobbing gently so they read as pickups.
-  // Colours match the HUD chips for the same stat.
+  // Sprites, keyed by file name. Pixel art, so always drawn unsmoothed.
+  const sprites = {};
+  function sprite(src) {
+    if (!sprites[src]) { sprites[src] = new Image(); sprites[src].src = src; }
+    return sprites[src];
+  }
+
+  // Powerups: a coloured plate with a glyph or sprite, bobbing gently so they read as
+  // pickups. Colours match the HUD chips for the same stat. A type with an `icon` draws
+  // that image instead of a glyph.
   const PU = {
     [POWERUP.BOMBS]: { plate: '#1f2a44', edge: '#5b8def', mark: '#dfe7ff' },
     [POWERUP.RANGE]: { plate: '#3d1a12', edge: '#ff8a3c', mark: '#ffd9a0' },
     [POWERUP.SPEED]: { plate: '#0f3a33', edge: '#2fd6a8', mark: '#c9fff1' },
+    [POWERUP.LIFE]:  { plate: '#3a2a10', edge: '#f5b301', icon: 'chicken.png' },
   };
+  // Start loading now, so the first one dropped doesn't pop in blank.
+  for (const style of Object.values(PU)) if (style.icon) sprite(style.icon);
 
   function powerup(ctx, pu, now) {
     const style = PU[pu.t] || PU[POWERUP.BOMBS];
@@ -73,6 +84,15 @@ const Render = (() => {
     ctx.strokeStyle = style.edge;
     ctx.lineWidth = 2;
     ctx.strokeRect(px + pad + 1, py + pad + 1, size - 2, size - 2);
+
+    if (style.icon) {
+      const img = sprite(style.icon);
+      if (img.complete && img.naturalWidth) {
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(img, px + pad - 2, py + pad - 2, size + 4, size + 4);
+      }
+      return;
+    }
 
     const cx = px + T / 2, cy = py + T / 2;
     ctx.fillStyle = style.mark;
@@ -105,9 +125,12 @@ const Render = (() => {
     ctx.fillStyle = '#fff7cf'; ctx.fillRect(px + 11, py + 11, T - 22, T - 22);
   }
 
+  const HIT_FLASH = 900;   // ms a player blinks after losing a life and surviving
+
   // fall: 0 standing .. 1 gone. A falling player shrinks towards their own centre.
-  function player(ctx, p, isMe, teamed, fall) {
+  function player(ctx, p, isMe, teamed, fall, now) {
     const cx = (p.x + 1) * T, cy = (p.y + 1) * T;
+    if (p.alive && p.hitAt != null && now - p.hitAt < HIT_FLASH && Math.floor(now / 90) % 2) return;
     ctx.save();
     if (fall > 0) {
       ctx.translate(cx, cy);
@@ -194,12 +217,12 @@ const Render = (() => {
     for (const p of g.players.values()) {
       if (p.id === myId) continue;
       const fall = fallOf(p, g, now);
-      if (fall < 1) player(ctx, { ...p, x: p.rx, y: p.ry }, false, teamed, fall);
+      if (fall < 1) player(ctx, { ...p, x: p.rx, y: p.ry }, false, teamed, fall, now);
     }
     const me = g.players.get(myId);
     if (me) {
       const fall = fallOf(me, g, now);
-      if (fall < 1) player(ctx, me, true, teamed, fall);
+      if (fall < 1) player(ctx, me, true, teamed, fall, now);
     }
   }
 

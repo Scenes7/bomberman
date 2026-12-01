@@ -1,6 +1,6 @@
 # Bomberman
 
-Online Bomberman, free-for-all or Red vs Blue. Static frontend (HTML / vanilla JS / CSS) in `public/`,
+Online Bomberman: free-for-all, Red vs Blue, or Rapid Fire. Static frontend (HTML / vanilla JS / CSS) in `public/`,
 authoritative game server in `server/game.js`, hosted on Cloudflare Workers + Durable Objects
 (free plan) by `worker/index.js`.
 
@@ -18,11 +18,19 @@ The host picks the mode when creating the lobby and can change it until the matc
 | --- | --- | --- | --- |
 | Free-for-all | 2-4 | one per map corner | last player alive |
 | Teams | 2-8 | red along the top row, blue along the bottom | last team with anyone alive |
+| Rapid Fire | 2-4 | one per map corner | last player alive |
 
 In team mode each player picks their own side, uneven teams are fine, powerup tiers are
 shared by the whole team, and friendly fire is on. A player who is knocked out keeps
 watching and only sees the result once their whole team is gone. The host can't switch a
 lobby back to free-for-all while more than four people are in it.
+
+In Rapid Fire everyone starts at level 10 in every stat (10 bombs at once, range 10, speed
+level 10). Bricks drop no stat powerups; instead, at the same `POWERUP_DROP_CHANCE`, they drop
+a chicken that's worth one extra life. Each bomb that catches a player costs one life however
+long they stand in its flames, so only a second bomb can take a second life. Falling into
+the collapsing arena is still fatal. Lives show beside each player in the HUD. Only plain
+free-for-all matches count towards the leaderboard.
 
 ## Tuning
 
@@ -47,11 +55,31 @@ varies between them, so a new mode is additive rather than a rewrite:
 - `spawns(n, roster)` -- one position per player, in join order
 - `clearZones(n)` -- tiles the map generator must leave walkable
 
+Every entry goes through `defineMode`, so these are optional and default to the classic rules:
+
+- `drops` -- which powerups a destroyed brick can leave (default: the three stat powerups)
+- `startStats(cfg)` -- each side's starting stats block (default `baseStats`; Rapid Fire
+  uses `statsAtLevel(cfg, 10)`)
+- `startLives` / `showLives` -- lives per player (default 1) and whether the HUD shows them
+- `tip` -- an extra line on the countdown screen; the rest of that text is built from the
+  mode's start stats and `drops`, so it stays right when they change
+- `ranked` -- whether results go to the free-for-all leaderboard (only `ffa`)
+
 Three shared helpers then do the rest: `factionOf` decides who counts as a side when
 working out the winner, `statsKeyFor` decides who shares powerup tiers (teammates share
 one key, so they share one stats block), and `startBlocker` says why a lobby can't start
 yet. The client builds its mode picker from the list the server sends, so a new mode shows
 up in the UI without a client change.
+
+## Adding a powerup
+
+Pickups live in one table, `POWERUPS` in `public/shared.js`. An entry has a `label` (the
+countdown text, styled by a `pu-<type>` class in `style.css`) and `apply(player, cfg)`, which
+changes the match player and returns whether anything changed. `player.stats` may be shared
+by a whole team; `player.lives` is the player's own. Stats keep a level per stat, and
+`deriveStats` is the one place levels turn into `maxBombs` / `blastRange` / `speed`. Then
+give it a look in `PU` in `public/render.js`: a glyph, or an `icon` image such as the life
+pickup's `chicken.png`. Finally add the type to a mode's `drops`.
 
 Player looks come from `appearanceFor(mode, team, seat)`, which returns an object rather
 than a bare colour -- avatar options (hats, faces, trails) can be added to it without
